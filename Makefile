@@ -13,7 +13,7 @@ test:
 	cd backend && .venv/bin/python -m pytest tests -q
 
 e2e:
-	cd backend && .venv/bin/python ../e2e/run_e2e.py && .venv/bin/python ../e2e/run_pause.py
+	cd backend && .venv/bin/python ../e2e/run_e2e.py && .venv/bin/python ../e2e/run_pause.py && .venv/bin/python ../e2e/run_captions.py
 
 compose-up:
 	docker compose up --build

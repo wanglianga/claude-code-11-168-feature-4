@@ -3,7 +3,8 @@ import { api, ApiError } from "./lib/api";
 import { useLiveSession } from "./lib/useSession";
 import { usePrep } from "./lib/usePrep";
 import { pointerApplies, windowFor } from "./lib/prep";
-import type { DeckMeta, Member, Marker, Snapshot } from "./types";
+import { captionCopyText } from "./lib/format";
+import type { CaptionLine, DeckMeta, FragmentHistory, Marker, Member, Snapshot } from "./types";
 import { Lobby } from "./components/Lobby";
 import { WaitingRoom } from "./components/WaitingRoom";
 import { Header } from "./components/Header";
@@ -12,6 +13,12 @@ import { MemberPanel } from "./components/MemberPanel";
 import { MaterialsPanel } from "./components/MaterialsPanel";
 import { BrowsingPanel } from "./components/BrowsingPanel";
 import { TransportPanel } from "./components/TransportPanel";
+import { CaptionBar } from "./components/CaptionBar";
+import { CaptionSimPanel } from "./components/CaptionSimPanel";
+import { CaptionRequestsPanel } from "./components/CaptionRequestsPanel";
+import { CaptionSearchPanel } from "./components/CaptionSearchPanel";
+import { CaptionRoomsPanel } from "./components/CaptionRoomsPanel";
+import { FragmentHistoryView } from "./components/FragmentHistoryView";
 
 export function App() {
   const [screen, setScreen] = useState<"lobby" | "room">("lobby");
@@ -26,6 +33,11 @@ export function App() {
   const [paused, setPaused] = useState(false);
   const [toast, setToast] = useState<{ kind: "ok" | "err" | "info"; text: string } | null>(null);
   const [busyMember, setBusyMember] = useState<string | null>(null);
+  const [showSearch, setShowSearch] = useState(false);
+  const [requestFor, setRequestFor] = useState<CaptionLine | null>(null);
+  const [citeConfirm, setCiteConfirm] = useState<CaptionLine | null>(null);
+  const [historyFor, setHistoryFor] = useState<CaptionLine | null>(null);
+  const [history, setHistory] = useState<FragmentHistory | null>(null);
   const toastTimer = useRef<number | null>(null);
 
   const notify = useCallback((kind: "ok" | "err" | "info", text: string) => {
@@ -160,6 +172,71 @@ export function App() {
     }
   };
 
+  /* ------------------------------------------------------------- captions */
+  const citeLine = useCallback(
+    async (line: CaptionLine) => {
+      try {
+        await api.captionCite(line.id);
+        notify(
+          "ok",
+          line.status === "TEMP"
+            ? "已引用（带临时标记）；该片段之后更正时此引用会提示需复核"
+            : "已引用（快照保存当时文本与状态）",
+        );
+      } catch (e: any) {
+        notify("err", e instanceof ApiError ? e.message : e?.message || "引用失败");
+      }
+    },
+    [notify],
+  );
+
+  const onCite = useCallback(
+    (line: CaptionLine) => {
+      // 临时稿：先确认再引用（显著告知临时状态），绝不输出不带状态的假定稿。
+      if (line.status === "TEMP" && !line.errataId) setCiteConfirm(line);
+      else citeLine(line);
+    },
+    [citeLine],
+  );
+
+  const copyLine = useCallback(
+    (line: CaptionLine) => {
+      const text = captionCopyText({
+        status: line.errataId ? "ERRATA" : line.status,
+        speakerLabel: line.speakerName,
+        startMs: line.startMs,
+        text: line.text,
+      });
+      navigator.clipboard
+        .writeText(text)
+        .then(() => notify("ok", "已复制（带状态标记）"))
+        .catch(() => notify("err", "复制失败：浏览器未授权剪贴板"));
+    },
+    [notify],
+  );
+
+  const copyCitation = useCallback(
+    (c: { status: "TEMP" | "FINAL" | "ERRATA"; speakerLabel: string; startMs: number; text: string }) => {
+      navigator.clipboard
+        .writeText(captionCopyText(c))
+        .then(() => notify("ok", "已复制引用（快照原文 + 状态标记）"))
+        .catch(() => notify("err", "复制失败：浏览器未授权剪贴板"));
+    },
+    [notify],
+  );
+
+  const showHistory = useCallback(
+    (line: CaptionLine) => {
+      setHistoryFor(line);
+      setHistory(null);
+      api
+        .captionHistory(line.id)
+        .then((h) => setHistory(h as FragmentHistory))
+        .catch((e: any) => notify("err", e?.message || "追溯加载失败"));
+    },
+    [notify],
+  );
+
   if (screen === "lobby") {
     return <Lobby onReady={() => setScreen("room")} />;
   }
@@ -233,6 +310,8 @@ export function App() {
   const loadedCount = prep.loadedPages().length;
   const markerDeckId = deckMeta && deckMeta.deckId === targetDeckId ? targetDeckId : null;
   const pageCount = deckMeta?.pageCount ?? activeDeckSummary?.pageCount ?? 0;
+  const caps = snap.captions;
+  const mainRoomId = caps?.rooms.find((r) => r.kind === "MAIN")?.id ?? null;
 
   return (
     <div className="room">
@@ -303,6 +382,9 @@ export function App() {
               setMarkers((ms) => [...ms, mk as Marker]);
             }}
           />
+          {isHost && caps && (
+            <CaptionRoomsPanel captions={caps} members={snap.members} notify={notify} />
+          )}
         </aside>
 
         <section className="center">
@@ -405,6 +487,21 @@ export function App() {
                 : "自由浏览：只改你自己的画面，共享页不变"}
             </span>
           </div>
+
+          {caps && (
+            <CaptionBar
+              captions={caps}
+              meId={me.id}
+              onCite={onCite}
+              onCopy={copyLine}
+              onRequestFix={(line) => setRequestFor(line)}
+              onShowHistory={showHistory}
+              onOpenSearch={() => setShowSearch(true)}
+              onRetransmit={(gap) =>
+                wrap(() => api.captionRetransmit(gap.id), "已再次请求补传该片段")()
+              }
+            />
+          )}
         </section>
 
         <aside className="right-rail">
@@ -431,8 +528,89 @@ export function App() {
             }}
             onCancel={() => prep.cancel()}
           />
+          {caps && (
+            <>
+              <CaptionSimPanel
+                captions={caps}
+                members={snap.members}
+                isHost={isHost}
+                isCaptioner={caps.isCaptioner}
+                mainRoomId={mainRoomId}
+                notify={notify}
+              />
+              <CaptionRequestsPanel
+                captions={caps}
+                meId={me.id}
+                members={snap.members}
+                requestFor={requestFor}
+                onClearRequestFor={() => setRequestFor(null)}
+                notify={notify}
+              />
+            </>
+          )}
         </aside>
       </main>
+
+      {showSearch && caps && (
+        <CaptionSearchPanel
+          captions={caps}
+          members={snap.members}
+          onCite={onCite}
+          onCopyCitation={copyCitation}
+          onClose={() => setShowSearch(false)}
+          notify={notify}
+        />
+      )}
+
+      {historyFor && (
+        <div className="modal-backdrop" onClick={() => setHistoryFor(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>
+                片段 #{historyFor.fragmentNo} 追溯 · {historyFor.speakerName}
+              </h3>
+              <button className="ghost tiny" onClick={() => setHistoryFor(null)}>
+                ✕ 关闭
+              </button>
+            </div>
+            {history ? (
+              <FragmentHistoryView history={history} />
+            ) : (
+              <div className="empty">正在加载留痕…</div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {citeConfirm && (
+        <div className="modal-backdrop" onClick={() => setCiteConfirm(null)}>
+          <div className="modal narrow" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>引用临时字幕？</h3>
+            </div>
+            <p className="confirm-text">
+              该片段仍是<b>临时稿</b>，尚未终稿确认，之后可能被更正。引用将保存当前文本并带
+              「临时」标记；片段之后更正时，这条引用会提示<b>需复核</b>，但引用文本本身不会被悄悄改掉。
+            </p>
+            <p className="confirm-quote">「{citeConfirm.text}」</p>
+            <div className="row">
+              <button
+                className="primary small"
+                onClick={() => {
+                  const l = citeConfirm;
+                  setCiteConfirm(null);
+                  citeLine(l);
+                }}
+              >
+                仍要引用（带临时标记）
+              </button>
+              <button className="ghost small" onClick={() => setCiteConfirm(null)}>
+                等终稿再说
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

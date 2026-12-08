@@ -5,7 +5,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from .. import events, state, db, sim
+from .. import captions, caption_sim, events, state, db, sim
 from ..state import Err
 from ..state_helpers import now
 
@@ -17,9 +17,9 @@ def ok(data=None):
     return {"ok": True, "data": data}
 
 
-def run(fn, *args):
+def run(fn, *args, **kw):
     try:
-        return fn(*args)
+        return fn(*args, **kw)
     except Err as e:
         raise HTTPException(status_code=e.status, detail=e.message)
 
@@ -108,8 +108,9 @@ def join(body: JoinIn):
 def me(request: Request):
     s, u, m = auth(request)
     state.touch_user(u["id"])
-    snap = run(state.snapshot, m["id"])
-    snap["me"] = {"id": u["id"], "name": u["name"], "role": u["role"], "status": u["status"]}
+    snap = run(state.snapshot, m["id"], u["id"])
+    snap["me"] = {"id": u["id"], "name": u["name"], "role": u["role"], "status": u["status"],
+                  "isCaptioner": captions.is_captioner(u)}
     snap["inviteCode"] = m["invite_code"]
     return ok(snap)
 
@@ -289,6 +290,174 @@ def pause_scenario():
     return ok(sim.pause())
 
 
+# ------------------------------------------------------------------- captions
+class CaptionEventIn(BaseModel):
+    roomId: str
+    sourceKind: str = "CAPTIONER"
+    speakerId: str | None = None
+    fragmentNo: int
+    startMs: int
+    endMs: int
+    revision: int
+    status: str
+    text: str = Field(max_length=500)
+
+
+@router.post("/captions/events")
+def caption_event(body: CaptionEventIn, request: Request):
+    """录入一条片段事件。CAPTIONER 来源要求字幕员；SIMULATOR 来源要求主持人。"""
+    s, u, m = auth(request)
+    return ok(run(captions.ingest_event, m["id"], room_id=body.roomId,
+                  source_kind=body.sourceKind, source_label=u["name"], posted_by=u["id"],
+                  speaker_id=body.speakerId, fragment_no=body.fragmentNo,
+                  start_ms=body.startMs, end_ms=body.endMs, revision=body.revision,
+                  status=body.status, text=body.text))
+
+
+@router.get("/captions/scenarios")
+def caption_scenarios(request: Request):
+    auth(request)
+    return ok([{"name": k, "label": v["label"], "desc": v["desc"]}
+               for k, v in caption_sim.SCENARIOS.items()])
+
+
+class SimStartIn(BaseModel):
+    scenario: str
+
+
+@router.post("/captions/sim/start")
+def caption_sim_start(body: SimStartIn, request: Request):
+    s, u, m = auth(request)
+    return ok(run(caption_sim.start, m["id"], u["id"], body.scenario))
+
+
+class SimPauseIn(BaseModel):
+    paused: bool
+
+
+@router.post("/captions/sim/pause")
+def caption_sim_pause(body: SimPauseIn, request: Request):
+    s, u, m = auth(request)
+    return ok(run(caption_sim.pause, m["id"], u["id"], body.paused))
+
+
+@router.post("/captions/sim/step")
+def caption_sim_step(request: Request):
+    s, u, m = auth(request)
+    return ok(run(caption_sim.step, m["id"], u["id"]))
+
+
+@router.post("/captions/reset")
+def caption_reset(request: Request):
+    s, u, m = auth(request)
+    run(captions.reset_captions, m["id"], u["id"])
+    return ok()
+
+
+class RoomIn(BaseModel):
+    label: str = Field(default="", max_length=40)
+
+
+@router.post("/captions/rooms")
+def caption_room_create(body: RoomIn, request: Request):
+    s, u, m = auth(request)
+    return ok(run(captions.create_restricted_room, m["id"], u["id"], body.label))
+
+
+class RoomMemberIn(BaseModel):
+    userId: str
+
+
+@router.post("/captions/rooms/{room_id}/grant")
+def caption_room_grant(room_id: str, body: RoomMemberIn, request: Request):
+    s, u, m = auth(request)
+    run(captions.grant_room, m["id"], u["id"], room_id, body.userId)
+    return ok()
+
+
+@router.post("/captions/rooms/{room_id}/revoke")
+def caption_room_revoke(room_id: str, body: RoomMemberIn, request: Request):
+    s, u, m = auth(request)
+    run(captions.revoke_room, m["id"], u["id"], room_id, body.userId)
+    return ok()
+
+
+class CaptionerIn(BaseModel):
+    userId: str
+    on: bool
+
+
+@router.post("/captions/captioner")
+def caption_captioner(body: CaptionerIn, request: Request):
+    s, u, m = auth(request)
+    run(captions.set_captioner, m["id"], u["id"], body.userId, body.on)
+    return ok()
+
+
+class CaptionRequestIn(BaseModel):
+    fragmentId: str
+    kind: str
+    detail: str = Field(default="", max_length=300)
+    proposedText: str | None = Field(default=None, max_length=500)
+    proposedSpeakerId: str | None = None
+    basis: str = Field(max_length=300)
+
+
+@router.post("/captions/requests")
+def caption_request_create(body: CaptionRequestIn, request: Request):
+    s, u, m = auth(request)
+    return ok(run(captions.file_request, m["id"], u["id"], body.fragmentId, body.kind,
+                  body.detail, body.proposedText, body.proposedSpeakerId, body.basis))
+
+
+class ResolveIn(BaseModel):
+    approve: bool
+    note: str = Field(default="", max_length=300)
+
+
+@router.post("/captions/requests/{request_id}/resolve")
+def caption_request_resolve(request_id: str, body: ResolveIn, request: Request):
+    s, u, m = auth(request)
+    return ok(run(captions.resolve_request, m["id"], u["id"], request_id,
+                  body.approve, body.note))
+
+
+class CiteIn(BaseModel):
+    fragmentId: str
+
+
+@router.post("/captions/citations")
+def caption_cite(body: CiteIn, request: Request):
+    s, u, m = auth(request)
+    return ok(run(captions.cite, m["id"], u["id"], body.fragmentId))
+
+
+@router.post("/captions/citations/{citation_id}/remove")
+def caption_uncite(citation_id: str, request: Request):
+    s, u, m = auth(request)
+    run(captions.uncite, m["id"], u["id"], citation_id)
+    return ok()
+
+
+@router.get("/captions/finals")
+def caption_finals(request: Request, q: str = "", speakerId: str | None = None):
+    s, u, m = auth(request)
+    return ok(run(captions.search_finals, m["id"], u["id"], q, speakerId or None))
+
+
+@router.get("/captions/fragments/{fragment_id}/history")
+def caption_fragment_history(fragment_id: str, request: Request):
+    s, u, m = auth(request)
+    return ok(run(captions.fragment_history, m["id"], u["id"], fragment_id))
+
+
+@router.post("/captions/gaps/{gap_id}/retransmit")
+def caption_retransmit(gap_id: str, request: Request):
+    s, u, m = auth(request)
+    run(captions.request_retransmit, m["id"], u["id"], gap_id)
+    return ok()
+
+
 # ----------------------------------------------------------------------- SSE
 @router.get("/events")
 async def sse(request: Request):
@@ -302,7 +471,10 @@ async def sse(request: Request):
 
     async def gen():
         try:
-            snap = await asyncio.to_thread(state.snapshot, mid)
+            snap = await asyncio.to_thread(state.snapshot, mid, uid_)
+            snap["me"] = {"id": u["id"], "name": u["name"], "role": u["role"],
+                          "status": u["status"], "isCaptioner": captions.is_captioner(u)}
+            snap["inviteCode"] = m["invite_code"]
             yield "event: snapshot\ndata: " + json.dumps(
                 {"type": "snapshot", "payload": snap, "id": 0}) + "\n\n"
             while True:

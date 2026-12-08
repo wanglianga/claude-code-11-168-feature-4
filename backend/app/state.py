@@ -112,6 +112,9 @@ def create_meeting(title: str) -> dict:
           (f"meeting:{mid}:simulated", "pending"))
     sid = add_session(host_id, mid)
     db.commit()
+    from . import captions
+
+    captions.ensure_main_room(mid)
     return {"meeting": describe_meeting(meeting(mid)), "userId": host_id, "session": sid,
             "role": "HOST", "name": "主持人"}
 
@@ -197,6 +200,9 @@ def end_meeting(mid: str, uid_: str) -> None:
     if m["ended"]:
         return
     _require_host(m, uid_)
+    from . import caption_sim
+
+    caption_sim.stop(mid)
     db.ex("UPDATE meetings SET ended=1, ended_at=?, control_alert=0, handover_from=NULL, "
           "handover_to=NULL WHERE id=?", (now(), mid))
     db.ex("UPDATE sessions SET revoked=1 WHERE meeting_id=?", (mid,))
@@ -642,7 +648,7 @@ def session_valid(session_id: str):
 
 
 # ------------------------------------------------------------------ snapshot
-def snapshot(mid: str) -> dict:
+def snapshot(mid: str, for_uid: str | None = None) -> dict:
     tick()
     m = _get_meeting(mid)
     users = db.q("SELECT * FROM users WHERE meeting_id=? ORDER BY joined_at", (mid,))
@@ -655,11 +661,12 @@ def snapshot(mid: str) -> dict:
     transfers = {}
     for t in db.q("SELECT * FROM transfers WHERE meeting_id=?", (mid,)):
         transfers.setdefault(t["user_id"], {})[t["deck_id"]] = transfer_dict(t)
-    return {
+    out = {
         "meeting": describe_meeting(m),
         "members": [
             {"id": u["id"], "name": u["name"], "role": u["role"], "status": u["status"],
              "online": bool(u["online"]), "joinedAt": u["joined_at"],
+             "isCaptioner": bool(u["is_captioner"]),
              "admitted": u["admitted_at"] is not None}
             for u in users
         ],
@@ -686,3 +693,10 @@ def snapshot(mid: str) -> dict:
         },
         "serverTime": now(),
     }
+    if for_uid is not None:
+        from . import captions
+
+        u = user(for_uid)
+        if u is not None:
+            out["captions"] = captions.caption_snapshot(mid, u)
+    return out

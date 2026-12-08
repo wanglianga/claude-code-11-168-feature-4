@@ -75,6 +75,9 @@ def main():
         host.click("button:has-text('导入模拟资料')")
         host.wait_for_selector(".stage-image", timeout=15000)
         check("simulated deck imported, host renders page 2", "2" in host.inner_text(".stage-title"))
+        # 页格加载态在快照刷新后更新，等它到位再断言（消除即时检查竞态）
+        host.wait_for_function("() => document.querySelectorAll('.page-cell.loaded').length >= 3",
+                               timeout=10000)
         check("host near window 1/2/3 loaded", host.locator(".page-cell.loaded").count() >= 3)
         deck_id = api(host, "GET", "/api/me")["data"]["share"]["deckId"]
 
@@ -95,6 +98,8 @@ def main():
         part.wait_for_selector(".room-body", timeout=15000)
         part.wait_for_selector(".stage-image", timeout=20000)
         check("participant admitted and renders shared page 2", "2" in part.inner_text(".stage-title"))
+        part.wait_for_function("() => document.querySelectorAll('.page-cell.loaded').length >= 3",
+                               timeout=10000)
         check("participant has loaded near window of page 2", part.locator(".page-cell.loaded").count() >= 3)
 
         # ---- 4. pointer confined to its own page: pointing bottom-left on P2, then jump to P30

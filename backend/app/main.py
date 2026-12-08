@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import db, events
+from . import db, events, caption_sim
 from .routers import api
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,12 +23,14 @@ def create_app(db_path: str | None = None, reset: bool = False) -> FastAPI:
     @app.on_event("startup")
     async def _startup():
         app.state.ticker = asyncio.create_task(events.ticker())
+        app.state.caption_ticker = asyncio.create_task(caption_sim.ticker())
 
     @app.on_event("shutdown")
     async def _shutdown():
-        app.state.ticker.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await app.state.ticker
+        for task in (app.state.ticker, app.state.caption_ticker):
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
         db.close()
 
     if DIST.exists():

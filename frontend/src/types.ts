@@ -19,6 +19,7 @@ export interface Member {
   status: MemberStatus;
   online: boolean;
   joinedAt: number;
+  isCaptioner?: boolean;
   admitted: boolean;
 }
 
@@ -113,8 +114,9 @@ export interface Snapshot {
   transfers: Record<string, Record<string, TransferState>>;
   prep: PrepParams;
   serverTime: number;
-  me: { id: string; name: string; role: Role; status: MemberStatus };
+  me: { id: string; name: string; role: Role; status: MemberStatus; isCaptioner?: boolean };
   inviteCode: string;
+  captions?: CaptionsState;
 }
 
 export interface Marker {
@@ -123,4 +125,163 @@ export interface Marker {
   page: number;
   note: string;
   createdAt: number;
+}
+
+/* ---------------------------------------------------------------- captions */
+export type CaptionStatus = "TEMP" | "FINAL";
+
+export interface CaptionLine {
+  id: string;
+  roomId: string;
+  fragmentNo: number;
+  speakerId: string | null;
+  speakerName: string;
+  startMs: number;
+  endMs: number;
+  status: CaptionStatus;
+  text: string;
+  baseText: string;
+  finalText: string | null;
+  finalized: boolean;
+  errataId: string | null;
+  firstStatus: CaptionStatus;
+  firstReadableAt: number;
+  updates: number;
+  late: boolean;
+  arrivalSeq: number;
+}
+
+export interface CaptionGap {
+  id: string;
+  roomId: string;
+  fragmentNo: number;
+  detectedAt: number;
+  retransmitRequested: number;
+}
+
+export interface CaptionEvent {
+  id: string;
+  roomId: string;
+  sourceKind: "CAPTIONER" | "SIMULATOR";
+  sourceLabel: string;
+  speakerName: string;
+  fragmentNo: number;
+  startMs: number;
+  endMs: number;
+  revision: number;
+  status: CaptionStatus;
+  text: string;
+  arrivalSeq: number;
+  verdict: "APPLIED" | "DUPLICATE" | "STALE" | "REJECTED";
+  reason: string | null;
+  recvAt: number;
+}
+
+export interface CaptionRoom {
+  id: string;
+  kind: "MAIN" | "RESTRICTED";
+  label: string;
+  members: { userId: string; name: string; revoked: boolean }[];
+}
+
+export interface CaptionRequest {
+  id: string;
+  fragmentId: string;
+  fragmentNo: number | null;
+  fragmentText: string;
+  fragmentFinal: string | null;
+  fragmentSpeaker: string;
+  finalized: boolean;
+  requesterId: string;
+  requesterName: string;
+  kind: "CONTENT" | "SPEAKER";
+  detail: string;
+  proposedText: string | null;
+  proposedSpeakerId: string | null;
+  proposedSpeakerName: string | null;
+  basis: string;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  resolvedBy: string | null;
+  resolvedAt: number | null;
+  createdAt: number;
+}
+
+export interface CaptionCitation {
+  id: string;
+  fragmentId: string;
+  text: string;
+  status: "TEMP" | "FINAL" | "ERRATA";
+  speakerLabel: string;
+  startMs: number;
+  needsReview: boolean;
+  reviewNote: string | null;
+  createdAt: number;
+}
+
+export interface CaptionStats {
+  fragments: number;
+  firstDisplays: number;
+  corrections: number;
+  events: number;
+  applied: number;
+  duplicates: number;
+  stale: number;
+  rejected: number;
+  gaps: number;
+}
+
+export interface CaptionSim {
+  running: boolean;
+  paused?: boolean;
+  scenario: string | null;
+  scenarioLabel?: string;
+  clockMs?: number;
+  totalMs?: number;
+  injected?: number;
+  total?: number;
+}
+
+export interface CaptionsState {
+  protocol: string;
+  rooms: CaptionRoom[];
+  lines: CaptionLine[];
+  gaps: CaptionGap[];
+  requests: CaptionRequest[];
+  citations: CaptionCitation[];
+  events: CaptionEvent[];
+  stats: CaptionStats;
+  captionStartAt: number | null;
+  isCaptioner: boolean;
+  sim: CaptionSim;
+}
+
+export interface CaptionScenario {
+  name: string;
+  label: string;
+  desc: string;
+}
+
+export interface FragmentHistory extends CaptionLine {
+  revisions: {
+    revision: number;
+    status: CaptionStatus;
+    text: string;
+    verdict: string;
+    reason: string | null;
+    sourceKind: string;
+    sourceLabel: string;
+    speakerName: string;
+    recvAt: number;
+  }[];
+  errata: {
+    id: string;
+    kind: "CONTENT" | "SPEAKER";
+    oldText: string;
+    newText: string;
+    oldSpeaker: string;
+    newSpeaker: string;
+    basis: string;
+    approvedBy: string;
+    createdAt: number;
+  }[];
 }

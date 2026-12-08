@@ -65,6 +65,30 @@ export const api = {
   markers: () => request<any[]>("/markers"),
   transportPlan: () => request<any>("/transport/plan"),
   pauseScenario: () => request<any>("/transport/pause-scenario"),
+  /* captions */
+  captionEvent: (data: any) => post("/captions/events", data),
+  captionScenarios: () => request<any[]>("/captions/scenarios"),
+  captionSimStart: (scenario: string) => post("/captions/sim/start", { scenario }),
+  captionSimPause: (paused: boolean) => post("/captions/sim/pause", { paused }),
+  captionSimStep: () => post("/captions/sim/step"),
+  captionReset: () => post("/captions/reset"),
+  captionRoomCreate: (label: string) => post("/captions/rooms", { label }),
+  captionRoomGrant: (roomId: string, userId: string) =>
+    post(`/captions/rooms/${encodeURIComponent(roomId)}/grant`, { userId }),
+  captionRoomRevoke: (roomId: string, userId: string) =>
+    post(`/captions/rooms/${encodeURIComponent(roomId)}/revoke`, { userId }),
+  captionSetCaptioner: (userId: string, on: boolean) => post("/captions/captioner", { userId, on }),
+  captionRequest: (data: any) => post("/captions/requests", data),
+  captionResolve: (id: string, approve: boolean, note?: string) =>
+    post(`/captions/requests/${encodeURIComponent(id)}/resolve`, { approve, note: note ?? "" }),
+  captionCite: (fragmentId: string) => post("/captions/citations", { fragmentId }),
+  captionUncite: (id: string) => post(`/captions/citations/${encodeURIComponent(id)}/remove`),
+  captionFinals: (q: string, speakerId?: string) =>
+    request<any[]>(
+      `/captions/finals?q=${encodeURIComponent(q)}${speakerId ? `&speakerId=${encodeURIComponent(speakerId)}` : ""}`,
+    ),
+  captionHistory: (id: string) => request<any>(`/captions/fragments/${encodeURIComponent(id)}/history`),
+  captionRetransmit: (gapId: string) => post(`/captions/gaps/${encodeURIComponent(gapId)}/retransmit`),
   pageUrl: (deckId: string, page: number) =>
     `/api/decks/${encodeURIComponent(deckId)}/pages/${page}`,
 };
